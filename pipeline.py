@@ -1,0 +1,201 @@
+import os
+import shutil
+import subprocess
+import json
+import faiss
+import numpy as np
+import whisper
+import torch
+from sentence_transformers import SentenceTransformer
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+# Configuration
+VIDEO_FOLDER = "videos"
+AUDIO_FOLDER = "audios"
+TRANSCRIPT_FOLDER = "transcripts"
+TEXT_FOLDER = "texts"
+CHUNK_FOLDER = "chunks"
+EMBEDDINGS_FOLDER = "embeddings"
+VECTOR_DB_FOLDER = "vector_db"
+
+# Ensure all folders exist
+for folder in [VIDEO_FOLDER, AUDIO_FOLDER, TRANSCRIPT_FOLDER, TEXT_FOLDER, CHUNK_FOLDER, EMBEDDINGS_FOLDER, VECTOR_DB_FOLDER]:
+    os.makedirs(folder, exist_ok=True)
+
+def extract_audio(video_path, audio_path, status_callback=None):
+    """Extract audio from video using FFmpeg."""
+    if status_callback:
+        status_callback("Extracting audio from video...")
+    
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i", video_path,
+        "-vn",
+        "-acodec", "libmp3lame",
+        "-q:a", "2",
+        audio_path
+    ]
+    
+    subprocess.run(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
+        check=True
+    )
+    if status_callback:
+        status_callback("Audio extraction completed.")
+
+def transcribe_audio(audio_path, transcript_json_path, text_txt_path, model_name="medium", status_callback=None):
+    """Transcribe audio using OpenAI Whisper."""
+    if status_callback:
+        status_callback(f"Loading Whisper model '{model_name}' (this may take a moment)...")
+    
+    model = whisper.load_model(model_name)
+    
+    if status_callback:
+        status_callback("Transcribing audio content...")
+        
+    result = model.transcribe(audio_path)
+    
+    # Save transcript JSON (with segments)
+    video_name = os.path.basename(audio_path).replace(".mp3", ".mp4")
+    transcript = {
+        "video_name": video_name,
+        "segments": []
+    }
+    for seg in result.get("segments", []):
+        transcript["segments"].append({
+            "start": seg["start"],
+            "end": seg["end"],
+            "text": seg["text"].strip()
+        })
+        
+    with open(transcript_json_path, "w", encoding="utf-8") as f:
+        json.dump(transcript, f, indent=4, ensure_ascii=False)
+        
+    # Save raw transcript text
+    full_text = result.get("text", "").strip()
+    with open(text_txt_path, "w", encoding="utf-8") as f:
+        f.write(full_text)
+        
+    if status_callback:
+        status_callback("Transcription completed successfully.")
+    return full_text
+
+def chunk_text(text_txt_path, chunk_json_path, status_callback=None):
+    """Split text into overlapping chunks."""
+    if status_callback:
+        status_callback("Splitting transcript into text chunks...")
+        
+    file_name = os.path.basename(text_txt_path)
+    
+    with open(text_txt_path, "r", encoding="utf-8") as f:
+        text = f.read()
+        
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=1000,
+        chunk_overlap=200,
+        separators=["\n\n", "\n", ".", " ", ""]
+    )
+    
+    chunks = text_splitter.split_text(text)
+    chunk_data = []
+    for i, chunk in enumerate(chunks):
+        chunk_data.append({
+            "chunk_id": i + 1,
+            "source_file": file_name,
+            "text": chunk
+        })
+        
+    with open(chunk_json_path, "w", encoding="utf-8") as f:
+        json.dump(chunk_data, f, ensure_ascii=False, indent=4)
+        
+    if status_callback:
+        status_callback(f"Created {len(chunk_data)} chunks from {file_name}.")
+
+def rebuild_embeddings_and_index(status_callback=None):
+    """Generate embeddings for all chunks and create/update FAISS Index."""
+    if status_callback:
+        status_callback("Loading all chunk files...")
+        
+    all_metadata = []
+    all_texts = []
+    
+    chunk_files = sorted([f for f in os.listdir(CHUNK_FOLDER) if f.endswith(".json")])
+    
+    for chunk_file in chunk_files:
+        with open(os.path.join(CHUNK_FOLDER, chunk_file), "r", encoding="utf-8") as f:
+            chunks = json.load(f)
+        for chunk in chunks:
+            all_texts.append(chunk["text"])
+            all_metadata.append({
+                "chunk_id": chunk["chunk_id"],
+                "source_file": chunk["source_file"],
+                "text": chunk["text"]
+            })
+            
+    if not all_texts:
+        if status_callback:
+            status_callback("No chunk text found to build index.")
+        return
+        
+    if status_callback:
+        status_callback(f"Generating embeddings for {len(all_texts)} total chunks (using GPU if available)...")
+        
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    embed_model = SentenceTransformer("BAAI/bge-m3", device=device)
+    
+    embeddings = embed_model.encode(
+        all_texts,
+        batch_size=16,
+        show_progress_bar=False,
+        convert_to_numpy=True,
+        normalize_embeddings=True
+    )
+    
+    # Save embeddings
+    npy_path = os.path.join(EMBEDDINGS_FOLDER, "embeddings.npy")
+    meta_path = os.path.join(EMBEDDINGS_FOLDER, "metadata.json")
+    np.save(npy_path, embeddings)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(all_metadata, f, ensure_ascii=False, indent=4)
+        
+    if status_callback:
+        status_callback("Updating FAISS index...")
+        
+    dimension = embeddings.shape[1]
+    index = faiss.IndexFlatIP(dimension)
+    index.add(embeddings)
+    
+    faiss.write_index(index, os.path.join(VECTOR_DB_FOLDER, "faiss_index.bin"))
+    shutil.copy(meta_path, os.path.join(VECTOR_DB_FOLDER, "metadata.json"))
+    
+    if status_callback:
+        status_callback("FAISS index rebuilt and saved successfully.")
+
+def ingest_video(video_path, whisper_model="medium", status_callback=None):
+    """Run full ingestion pipeline for a new video."""
+    video_filename = os.path.basename(video_path)
+    base_name = os.path.splitext(video_filename)[0]
+    
+    audio_path = os.path.join(AUDIO_FOLDER, f"{base_name}.mp3")
+    transcript_json_path = os.path.join(TRANSCRIPT_FOLDER, f"{base_name}.json")
+    text_txt_path = os.path.join(TEXT_FOLDER, f"{base_name}.txt")
+    chunk_json_path = os.path.join(CHUNK_FOLDER, f"{base_name}_chunks.json")
+    
+    # Copy video file to videos directory if not already there
+    dest_video_path = os.path.join(VIDEO_FOLDER, video_filename)
+    if os.path.abspath(video_path) != os.path.abspath(dest_video_path):
+        if status_callback:
+            status_callback(f"Copying video {video_filename} to workspace...")
+        shutil.copy(video_path, dest_video_path)
+        
+    # Execute stages
+    extract_audio(dest_video_path, audio_path, status_callback)
+    transcribe_audio(audio_path, transcript_json_path, text_txt_path, model_name=whisper_model, status_callback=status_callback)
+    chunk_text(text_txt_path, chunk_json_path, status_callback)
+    rebuild_embeddings_and_index(status_callback)
+    
+    if status_callback:
+        status_callback(f"✅ Video '{video_filename}' processed and indexed successfully!")

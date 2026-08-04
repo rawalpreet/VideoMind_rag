@@ -1,0 +1,15 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.streamlit/secrets.toml
+audios/
+videos/
+texts/
+transcripts/
+chunks/
+vector_db/
+embeddings/
+whisper/
+.env
+.DS_Store
