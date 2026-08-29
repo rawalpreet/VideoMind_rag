@@ -13,3 +13,5 @@ embeddings/
 whisper/
 .env
 .DS_Store
+*.bin
+*.npy

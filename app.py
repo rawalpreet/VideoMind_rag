@@ -297,6 +297,56 @@ audio {
 .step-done   { background: rgba(52,211,153,0.08); color: #34D399; border: 1px solid rgba(52,211,153,0.2); }
 .step-active { background: rgba(124,58,237,0.1);  color: #A78BFA; border: 1px solid rgba(124,58,237,0.3); }
 .step-wait   { background: rgba(255,255,255,0.03); color: #475569; border: 1px solid rgba(255,255,255,0.06); }
+
+/* ── Responsive: Tablet (≤900px) ─────────────────────────── */
+@media (max-width: 900px) {
+    .hero-title { font-size: 2rem; }
+    .hero-sub   { font-size: 0.92rem; }
+    .stTabs [data-baseweb="tab"] { padding: 8px 14px; font-size: 0.82rem; }
+}
+
+/* ── Responsive: Mobile (≤600px) ─────────────────────────── */
+@media (max-width: 600px) {
+    .hero-title { font-size: 1.5rem; letter-spacing: -0.5px; }
+    .hero-sub   { font-size: 0.82rem; }
+    .hero-wrap  { padding: 1.5rem 0.5rem 1rem; }
+    .hero-badge { font-size: 0.68rem; padding: 2px 8px; }
+
+    /* Stack the Video Manager columns vertically */
+    [data-testid="stHorizontalBlock"] { flex-direction: column !important; }
+    [data-testid="stHorizontalBlock"] > * { width: 100% !important; min-width: 100% !important; flex: none !important; }
+
+    /* Bigger tap targets for buttons */
+    .stButton > button { font-size: 1rem !important; padding: 0.7rem 1rem !important; }
+
+    /* Larger chat input on mobile */
+    [data-testid="stChatInput"] textarea { font-size: 1rem !important; }
+
+    /* Tabs full-width on mobile */
+    .stTabs [data-baseweb="tab"] { padding: 8px 10px; font-size: 0.78rem; }
+
+    /* Stat cards compact */
+    .stat-card { padding: 10px 12px; }
+    .stat-value { font-size: 1.1rem; }
+
+    /* File card compact */
+    .file-card { padding: 10px 12px; gap: 8px; }
+    .file-icon { font-size: 1.2rem; }
+
+    /* Welcome card */
+    .welcome-card { padding: 2rem 1rem; }
+    .welcome-icon { font-size: 2.5rem; }
+    .welcome-title { font-size: 1.1rem; }
+
+    /* Chunk cards */
+    .chunk-card { font-size: 0.82rem; padding: 10px 12px; }
+
+    /* Sidebar always overlays on mobile (Streamlit default), shrink logo */
+    .sidebar-logo { font-size: 1.2rem; }
+}
+
+/* ── Ensure images and audio stretch full-width ──────────── */
+audio { width: 100% !important; }
 </style>
 """, unsafe_allow_html=True)
 
