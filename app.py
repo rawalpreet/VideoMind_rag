@@ -17,7 +17,10 @@ st.set_page_config(
 )
 
 CACHE_AUDIO_DIR = os.path.join("audios", "response_cache")
-os.makedirs(CACHE_AUDIO_DIR, exist_ok=True)
+REQUIRED_DIRS = ["videos", "audios", "transcripts", "texts", "chunks", "embeddings", "vector_db", CACHE_AUDIO_DIR]
+for d in REQUIRED_DIRS:
+    os.makedirs(d, exist_ok=True)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # GLOBAL CSS
