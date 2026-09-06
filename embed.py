@@ -12,7 +12,7 @@ import torch
 CHUNK_FOLDER = "chunks"
 OUTPUT_FOLDER = "embeddings"
 
-MODEL_NAME = "BAAI/bge-m3"
+MODEL_NAME = "BAAI/bge-small-en-v1.5"
 BATCH_SIZE = 16
 
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)

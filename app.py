@@ -363,7 +363,7 @@ def load_core_resources():
     from google import genai
     from config import GEMINI_API_KEY
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    embed_model = SentenceTransformer("BAAI/bge-m3", device=device)
+    embed_model = SentenceTransformer("BAAI/bge-small-en-v1.5", device=device)
     client = genai.Client(api_key=GEMINI_API_KEY)
     return embed_model, client, device
 
@@ -609,8 +609,8 @@ with tab_manager:
         whisper_model = st.selectbox(
             "Whisper Model Size",
             options=["tiny", "base", "small", "medium"],
-            index=3,
-            help="tiny/base = fast, lower accuracy • small = balanced • medium = best accuracy (default)",
+            index=1,
+            help="tiny/base = fast (best for cloud CPU) • small = balanced • medium = high accuracy",
         )
 
         uploaded_file = st.file_uploader(

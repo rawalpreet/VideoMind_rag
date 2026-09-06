@@ -1,4 +1,4 @@
-import os
+    import os
 import shutil
 import subprocess
 import json
@@ -114,6 +114,14 @@ def transcribe_audio(audio_path, transcript_json_path, text_txt_path, model_name
         
     if status_callback:
         status_callback("Transcription completed successfully.")
+    
+    # Free Whisper memory immediately
+    del model
+    import gc
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
     return full_text
 
 def chunk_text(text_txt_path, chunk_json_path, status_callback=None):
@@ -174,10 +182,10 @@ def rebuild_embeddings_and_index(status_callback=None):
         return
         
     if status_callback:
-        status_callback(f"Generating embeddings for {len(all_texts)} total chunks (using GPU if available)...")
+        status_callback(f"Generating embeddings for {len(all_texts)} total chunks...")
         
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    embed_model = SentenceTransformer("BAAI/bge-m3", device=device)
+    embed_model = SentenceTransformer("BAAI/bge-small-en-v1.5", device=device)
     
     embeddings = embed_model.encode(
         all_texts,
@@ -207,7 +215,7 @@ def rebuild_embeddings_and_index(status_callback=None):
     if status_callback:
         status_callback("FAISS index rebuilt and saved successfully.")
 
-def ingest_video(video_path, whisper_model="medium", status_callback=None):
+def ingest_video(video_path, whisper_model="base", status_callback=None):
     """Run full ingestion pipeline for a new video."""
     video_filename = os.path.basename(video_path)
     base_name = os.path.splitext(video_filename)[0]

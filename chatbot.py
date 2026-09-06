@@ -32,7 +32,7 @@ TOP_K = 5
 print("=" * 60)
 print("Loading embedding model...")
 
-embed_model = SentenceTransformer("BAAI/bge-m3")
+embed_model = SentenceTransformer("BAAI/bge-small-en-v1.5")
 
 print("Embedding model loaded!")
 

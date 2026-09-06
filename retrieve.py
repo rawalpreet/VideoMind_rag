@@ -17,7 +17,7 @@ TOP_K = 5
 # ===============================
 
 print("Loading embedding model...")
-model = SentenceTransformer("BAAI/bge-m3")
+model = SentenceTransformer("BAAI/bge-small-en-v1.5")
 
 print("Model Loaded!")
 
