@@ -606,12 +606,26 @@ with tab_manager:
     with col_left:
         st.markdown("### 📤 Upload & Index a New Video")
 
-        whisper_model = st.selectbox(
-            "Whisper Model Size",
-            options=["tiny", "base", "small", "medium"],
-            index=1,
-            help="tiny/base = fast (best for cloud CPU) • small = balanced • medium = high accuracy",
+        transcribe_model_label = st.selectbox(
+            "Transcription Engine",
+            options=[
+                "⚡ Gemini Flash (Instant Cloud AI • ~3s • 0% CPU)",
+                "Whisper tiny (Fast local)",
+                "Whisper base (Balanced local)",
+                "Whisper small (Local)",
+                "Whisper medium (Local)"
+            ],
+            index=0,
+            help="Gemini Flash transcribes instantly via Google Cloud with 0% CPU load, avoiding server throttling.",
         )
+        engine_map = {
+            "⚡ Gemini Flash (Instant Cloud AI • ~3s • 0% CPU)": "gemini",
+            "Whisper tiny (Fast local)": "tiny",
+            "Whisper base (Balanced local)": "base",
+            "Whisper small (Local)": "small",
+            "Whisper medium (Local)": "medium"
+        }
+        selected_engine = engine_map.get(transcribe_model_label, "gemini")
 
         uploaded_file = st.file_uploader(
             "Drop your video or audio file here  •  MP4, MOV, AVI, MKV, MP3, WAV, M4A, AAC",
@@ -679,8 +693,8 @@ with tab_manager:
 
                     # Step 2: Transcribe
                     render_steps(1, done)
-                    status_box.info("⏳ Transcribing audio (this may take a few minutes)…")
-                    pipeline.transcribe_audio(audio_out, trans_json, text_out, whisper_model)
+                    status_box.info("⏳ Transcribing audio…")
+                    pipeline.transcribe_audio(audio_out, trans_json, text_out, selected_engine)
                     done.add("transcribe"); progress_bar.progress(50)
 
                     # Step 3: Chunk

@@ -90,18 +90,79 @@ def extract_audio(video_path, audio_path, status_callback=None):
     if status_callback:
         status_callback("Audio extraction completed.")
 
-def transcribe_audio(audio_path, transcript_json_path, text_txt_path, model_name="medium", status_callback=None):
-    """Transcribe audio using OpenAI Whisper."""
+def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, status_callback=None):
+    """Transcribe audio instantly using Gemini Flash Audio API on Google Cloud (0% server CPU)."""
+    if status_callback:
+        status_callback("Uploading audio to Gemini Flash for instant cloud transcription…")
+        
+    from google import genai
+    from config import GEMINI_API_KEY
+    
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    uploaded = client.files.upload(file=audio_path)
+    
+    if status_callback:
+        status_callback("Transcribing with Gemini Flash AI…")
+        
+    prompt = (
+        "Generate an accurate, comprehensive transcript of this entire audio file. "
+        "Return ONLY the transcribed spoken text. Do not add summaries, conversational remarks, timestamps, or markdown headings."
+    )
+    
+    models_to_try = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-flash-latest"]
+    full_text = ""
+    for m in models_to_try:
+        try:
+            response = client.models.generate_content(
+                model=m,
+                contents=[uploaded, prompt]
+            )
+            if response and response.text:
+                full_text = response.text.strip()
+                break
+        except Exception:
+            continue
+            
+    if not full_text:
+        raise RuntimeError("Gemini audio transcription failed to return text.")
+
+    # Save transcript JSON & text
+    video_name = os.path.basename(audio_path).replace(".mp3", ".mp4")
+    transcript = {
+        "video_name": video_name,
+        "segments": [{"start": 0.0, "end": 0.0, "text": full_text}]
+    }
+    with open(transcript_json_path, "w", encoding="utf-8") as f:
+        json.dump(transcript, f, indent=4, ensure_ascii=False)
+        
+    with open(text_txt_path, "w", encoding="utf-8") as f:
+        f.write(full_text)
+        
+    if status_callback:
+        status_callback("⚡ Transcription completed in seconds via Gemini Flash!")
+        
+    return full_text
+
+def transcribe_audio(audio_path, transcript_json_path, text_txt_path, model_name="gemini", status_callback=None):
+    """Transcribe audio using Gemini Flash (default, instant) or local OpenAI Whisper."""
+    if "gemini" in str(model_name).lower():
+        try:
+            return transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, status_callback)
+        except Exception as e:
+            if status_callback:
+                status_callback(f"Gemini transcription failed ({e}), falling back to Whisper base…")
+            model_name = "base"
+
     get_ffmpeg_executable()  # Ensure ffmpeg dir is in PATH for Whisper
     if status_callback:
-        status_callback(f"Loading Whisper model '{model_name}' (this may take a moment)...")
+        status_callback(f"Loading Whisper model '{model_name}' on CPU...")
     
     model = whisper.load_model(model_name)
     
     if status_callback:
-        status_callback("Transcribing audio content...")
+        status_callback("Transcribing audio content with Whisper...")
         
-    result = model.transcribe(audio_path)
+    result = model.transcribe(audio_path, fp16=torch.cuda.is_available())
     
     # Save transcript JSON (with segments)
     video_name = os.path.basename(audio_path).replace(".mp3", ".mp4")
