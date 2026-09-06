@@ -54,9 +54,21 @@ def get_ffmpeg_executable():
         return "ffmpeg"
 
 def extract_audio(video_path, audio_path, status_callback=None):
-    """Extract audio from video using FFmpeg."""
+    """Extract audio from video or convert audio format using FFmpeg."""
+    if os.path.abspath(video_path) == os.path.abspath(audio_path):
+        if status_callback:
+            status_callback("Audio file ready.")
+        return
+
+    ext = os.path.splitext(video_path)[1].lower()
+    if ext == ".mp3":
+        shutil.copy2(video_path, audio_path)
+        if status_callback:
+            status_callback("Audio prepared.")
+        return
+
     if status_callback:
-        status_callback("Extracting audio from video...")
+        status_callback("Extracting/converting audio...")
     
     ffmpeg_cmd = get_ffmpeg_executable()
     cmd = [

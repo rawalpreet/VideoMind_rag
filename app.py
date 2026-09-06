@@ -614,8 +614,8 @@ with tab_manager:
         )
 
         uploaded_file = st.file_uploader(
-            "Drop your video file here  •  MP4, MOV, AVI, MKV",
-            type=["mp4", "mov", "avi", "mkv"],
+            "Drop your video or audio file here  •  MP4, MOV, AVI, MKV, MP3, WAV, M4A, AAC",
+            type=["mp4", "mov", "avi", "mkv", "mp3", "wav", "m4a", "aac", "ogg"],
             label_visibility="visible",
         )
 
