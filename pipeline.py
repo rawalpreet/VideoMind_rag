@@ -22,13 +22,45 @@ VECTOR_DB_FOLDER = "vector_db"
 for folder in [VIDEO_FOLDER, AUDIO_FOLDER, TRANSCRIPT_FOLDER, TEXT_FOLDER, CHUNK_FOLDER, EMBEDDINGS_FOLDER, VECTOR_DB_FOLDER]:
     os.makedirs(folder, exist_ok=True)
 
+def get_ffmpeg_executable():
+    """Get ffmpeg path, with automatic fallback to imageio_ffmpeg if system ffmpeg is missing."""
+    ffmpeg_sys = shutil.which("ffmpeg")
+    if ffmpeg_sys:
+        return ffmpeg_sys
+
+    try:
+        import imageio_ffmpeg
+        ffmpeg_bin = imageio_ffmpeg.get_ffmpeg_exe()
+        bin_dir = os.path.dirname(ffmpeg_bin)
+        
+        # Create standard named binary if needed so whisper can find it in PATH
+        alias_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+        ffmpeg_alias = os.path.join(bin_dir, alias_name)
+        if not os.path.exists(ffmpeg_alias):
+            try:
+                os.symlink(ffmpeg_bin, ffmpeg_alias)
+            except Exception:
+                try:
+                    shutil.copyfile(ffmpeg_bin, ffmpeg_alias)
+                    os.chmod(ffmpeg_alias, 0o755)
+                except Exception:
+                    pass
+
+        if bin_dir not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
+
+        return ffmpeg_alias if os.path.exists(ffmpeg_alias) else ffmpeg_bin
+    except Exception:
+        return "ffmpeg"
+
 def extract_audio(video_path, audio_path, status_callback=None):
     """Extract audio from video using FFmpeg."""
     if status_callback:
         status_callback("Extracting audio from video...")
     
+    ffmpeg_cmd = get_ffmpeg_executable()
     cmd = [
-        "ffmpeg",
+        ffmpeg_cmd,
         "-y",
         "-i", video_path,
         "-vn",
@@ -48,6 +80,7 @@ def extract_audio(video_path, audio_path, status_callback=None):
 
 def transcribe_audio(audio_path, transcript_json_path, text_txt_path, model_name="medium", status_callback=None):
     """Transcribe audio using OpenAI Whisper."""
+    get_ffmpeg_executable()  # Ensure ffmpeg dir is in PATH for Whisper
     if status_callback:
         status_callback(f"Loading Whisper model '{model_name}' (this may take a moment)...")
     
