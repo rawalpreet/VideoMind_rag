@@ -10,9 +10,9 @@ VideoMind AI is a **Retrieval-Augmented Generation (RAG)** application built wit
 
 - 🎬 **Video Upload** — MP4, MOV, AVI, MKV support
 - 🎵 **Audio Extraction** — FFmpeg-powered
-- 📝 **Speech Transcription** — OpenAI Whisper (tiny → medium)
+- 📝 **Speech Transcription** — Gemini Flash on deployment; optional local OpenAI Whisper (tiny → medium)
 - ✂️ **Semantic Chunking** — LangChain text splitters
-- 🔢 **Vector Embeddings** — BGE-M3 via sentence-transformers
+- 🔢 **Vector Embeddings** — BAAI/bge-small-en-v1.5 via sentence-transformers
 - 🗂️ **FAISS Vector Search** — Fast similarity retrieval
 - 🤖 **AI Answers** — Google Gemini Flash
 - 🔊 **Text-to-Speech** — gTTS audio playback
@@ -24,10 +24,12 @@ VideoMind AI is a **Retrieval-Augmented Generation (RAG)** application built wit
 1. Fork this repo
 2. Go to [share.streamlit.io](https://share.streamlit.io)
 3. Connect your GitHub repo
-4. Set your secret in **Advanced Settings → Secrets**:
+4. Choose **Python 3.12** in Advanced Settings and set these values in **Secrets**:
    ```toml
    GEMINI_API_KEY = "your-gemini-api-key-here"
+   ENABLE_LOCAL_WHISPER = false
    ```
+   The deployed app uses Gemini-only transcription. Local Whisper is not installed in the cloud environment.
 5. Click **Deploy**!
 
 ---
@@ -39,22 +41,21 @@ VideoMind AI is a **Retrieval-Augmented Generation (RAG)** application built wit
 git clone https://github.com/YOUR_USERNAME/YOUR_REPO.git
 cd YOUR_REPO
 
-# 2. Create and activate virtual environment
-python -m venv venv
-venv\Scripts\activate  # Windows
+# 2. Create and activate a Python 3.12 virtual environment
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1  # Windows PowerShell
 
-# 3. Install dependencies
-pip install -r requirements.txt
+# 3. Install app dependencies plus local Whisper
+python -m pip install -r requirements-local.txt
 
-# 4. Add your API key to .streamlit/secrets.toml
-# (create the file — it's already gitignored)
-echo 'GEMINI_API_KEY = "your-key-here"' > .streamlit/secrets.toml
+# 4. Copy .env.example to .env and set GEMINI_API_KEY there.
+#    .env is gitignored; do not commit it.
 
 # 5. Run the app
 streamlit run app.py
 ```
 
-> **Prerequisites**: Python 3.9+, FFmpeg installed and on PATH
+`ENABLE_LOCAL_WHISPER` defaults to `true` for local use. Set it to `false` to hide local Whisper options and prevent Gemini failures from falling back to a local model. On Windows, `imageio-ffmpeg` supplies FFmpeg if it is not installed separately.
 
 ---
 
@@ -63,8 +64,8 @@ streamlit run app.py
 | Layer | Technology |
 |-------|-----------|
 | UI | Streamlit |
-| Transcription | OpenAI Whisper |
-| Embeddings | BAAI/BGE-M3 |
+| Transcription | Gemini Flash (cloud), OpenAI Whisper (local) |
+| Embeddings | BAAI/bge-small-en-v1.5 |
 | Vector Store | FAISS |
 | LLM | Google Gemini Flash |
 | TTS | gTTS |
@@ -78,10 +79,10 @@ streamlit run app.py
 Rag_Project/
 ├── app.py              # Main Streamlit application
 ├── pipeline.py         # Video processing pipeline
-├── config.py           # Configuration (reads from secrets)
+├── config.py           # Gemini credentials and deployment flags
 ├── requirements.txt    # Python dependencies
+├── requirements-local.txt  # Local Whisper and test dependencies
+├── .env.example        # Local environment variable template
 ├── packages.txt        # System packages (FFmpeg for Streamlit Cloud)
-├── .streamlit/
-│   └── config.toml     # Streamlit theme & settings
 └── .gitignore
 ```

@@ -8,6 +8,5 @@ font = "sans serif"
 
 [server]
 headless = true
-maxUploadSize = 2000
+maxUploadSize = 200
 fileWatcherType = "none"
-

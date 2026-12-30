@@ -361,14 +361,14 @@ audio { width: 100% !important; }
 def load_core_resources():
     from sentence_transformers import SentenceTransformer
     from google import genai
-    from config import GEMINI_API_KEY
+    from config import get_gemini_api_key
     device = "cuda" if torch.cuda.is_available() else "cpu"
     embed_model = SentenceTransformer("BAAI/bge-small-en-v1.5", device=device)
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(api_key=get_gemini_api_key())
     return embed_model, client, device
 
 
-def load_faiss_data():
+def load_faiss_data(expected_dimension):
     import faiss
     INDEX_PATH  = "vector_db/faiss_index.bin"
     META_PATH   = "vector_db/metadata.json"
@@ -377,6 +377,10 @@ def load_faiss_data():
             idx = faiss.read_index(INDEX_PATH)
             with open(META_PATH, "r", encoding="utf-8") as f:
                 meta = json.load(f)
+            if idx.d != expected_dimension:
+                return None, None
+            if idx.ntotal != len(meta):
+                return None, None
             return idx, meta
         except Exception:
             pass
@@ -386,7 +390,14 @@ def load_faiss_data():
 with st.spinner("Loading AI models…"):
     embed_model, gemini_client, torch_device = load_core_resources()
 
-index, metadata = load_faiss_data()
+embedding_dimension = embed_model.get_embedding_dimension()
+index, metadata = load_faiss_data(embedding_dimension)
+if index is None and any(name.endswith(".json") for name in os.listdir("chunks")):
+    import pipeline
+
+    with st.spinner("Rebuilding the vector index for the current embedding model…"):
+        pipeline.rebuild_embeddings_and_index(embed_model=embed_model)
+    index, metadata = load_faiss_data(embedding_dimension)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -454,7 +465,7 @@ st.markdown("""
 <div class="hero-wrap">
     <div class="hero-title">🎬 VideoMind AI</div>
     <div class="hero-sub">Retrieval-Augmented Generation · Ask anything about your videos</div>
-    <div class="hero-badge">Powered by Gemini · Whisper · FAISS · BGE-M3</div>
+    <div class="hero-badge">Powered by Gemini · Whisper · FAISS · BGE-small</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -550,12 +561,12 @@ Answer:"""
                     response_text = "I couldn't find this information in the uploaded videos."
                     try:
                         resp = gemini_client.models.generate_content(
-                            model="gemini-flash-latest",
+                            model="gemini-3.5-flash",
                             contents=prompt
                         )
                         response_text = resp.text.strip()
-                    except Exception as e:
-                        st.error(f"Gemini API error: {e}")
+                    except Exception:
+                        st.error("Gemini request failed. Check the API configuration and try again.")
 
                 st.markdown(response_text)
 
@@ -606,25 +617,26 @@ with tab_manager:
     with col_left:
         st.markdown("### 📤 Upload & Index a New Video")
 
+        from config import is_local_whisper_enabled
+
+        local_whisper_enabled = is_local_whisper_enabled()
+        engine_map = {
+            "⚡ Gemini Flash (Instant Cloud AI • ~3s • 0% CPU)": "gemini",
+        }
+        if local_whisper_enabled:
+            engine_map.update({
+                "Whisper tiny (Fast local)": "tiny",
+                "Whisper base (Balanced local)": "base",
+                "Whisper small (Local)": "small",
+                "Whisper medium (Local)": "medium",
+            })
+
         transcribe_model_label = st.selectbox(
             "Transcription Engine",
-            options=[
-                "⚡ Gemini Flash (Instant Cloud AI • ~3s • 0% CPU)",
-                "Whisper tiny (Fast local)",
-                "Whisper base (Balanced local)",
-                "Whisper small (Local)",
-                "Whisper medium (Local)"
-            ],
+            options=list(engine_map),
             index=0,
             help="Gemini Flash transcribes instantly via Google Cloud with 0% CPU load, avoiding server throttling.",
         )
-        engine_map = {
-            "⚡ Gemini Flash (Instant Cloud AI • ~3s • 0% CPU)": "gemini",
-            "Whisper tiny (Fast local)": "tiny",
-            "Whisper base (Balanced local)": "base",
-            "Whisper small (Local)": "small",
-            "Whisper medium (Local)": "medium"
-        }
         selected_engine = engine_map.get(transcribe_model_label, "gemini")
 
         uploaded_file = st.file_uploader(
@@ -694,7 +706,13 @@ with tab_manager:
                     # Step 2: Transcribe
                     render_steps(1, done)
                     status_box.info("⏳ Transcribing audio…")
-                    pipeline.transcribe_audio(audio_out, trans_json, text_out, selected_engine)
+                    pipeline.transcribe_audio(
+                        audio_out,
+                        trans_json,
+                        text_out,
+                        selected_engine,
+                        allow_local_fallback=local_whisper_enabled,
+                    )
                     done.add("transcribe"); progress_bar.progress(50)
 
                     # Step 3: Chunk
@@ -706,7 +724,7 @@ with tab_manager:
                     # Step 4 + 5: Embed & Index
                     render_steps(3, done)
                     status_box.info("⏳ Computing embeddings & rebuilding FAISS index…")
-                    pipeline.rebuild_embeddings_and_index()
+                    pipeline.rebuild_embeddings_and_index(embed_model=embed_model)
                     done.add("embed"); done.add("index"); progress_bar.progress(100)
 
                     render_steps(5, done)

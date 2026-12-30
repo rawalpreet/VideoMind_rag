@@ -1,8 +1,39 @@
 import os
 import streamlit as st
+from dotenv import load_dotenv
+from streamlit.errors import StreamlitSecretNotFoundError
 
-# Prefer Streamlit Secrets (for cloud deployment), then env var, then fallback
-try:
-    GEMINI_API_KEY = st.secrets["GEMINI_API_KEY"]
-except Exception:
-    GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+load_dotenv()
+
+
+def _streamlit_secret(name):
+    try:
+        return st.secrets.get(name)
+    except StreamlitSecretNotFoundError:
+        return None
+
+
+def get_gemini_api_key():
+    api_key = os.environ.get("GEMINI_API_KEY") or _streamlit_secret("GEMINI_API_KEY")
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise RuntimeError(
+            "Set GEMINI_API_KEY in the environment or Streamlit secrets before using Gemini."
+        )
+    return api_key.strip()
+
+
+def is_local_whisper_enabled():
+    enabled = os.environ.get("ENABLE_LOCAL_WHISPER")
+    if enabled is None:
+        enabled = _streamlit_secret("ENABLE_LOCAL_WHISPER")
+    if enabled is None:
+        return True
+    if isinstance(enabled, bool):
+        return enabled
+
+    value = str(enabled).strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise RuntimeError("ENABLE_LOCAL_WHISPER must be true or false.")

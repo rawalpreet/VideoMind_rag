@@ -1,9 +1,8 @@
 from google import genai
 from google.genai import errors
+from config import get_gemini_api_key
 
-API_KEY = "AQ.Ab8RN6I6PcwfipcYfRWgqnAbe08nZJmvEGZ2-RaM_2fqP9aTtA"
-
-client = genai.Client(api_key=API_KEY)
+client = genai.Client(api_key=get_gemini_api_key())
 
 models_to_try = [
     "gemini-flash-latest",
@@ -21,8 +20,6 @@ for model in models_to_try:
             contents="Reply with only the word: SUCCESS"
         )
         print("✅ WORKS")
-        print(response.text)
         break
     except Exception as e:
-        print("❌ FAILED")
-        print(e)
+        print(f"FAILED ({type(e).__name__})")

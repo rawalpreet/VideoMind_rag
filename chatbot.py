@@ -6,13 +6,13 @@ from google import genai
 from google.genai import errors
 from sentence_transformers import SentenceTransformer
 
-from config import GEMINI_API_KEY
+from config import get_gemini_api_key
 
 # =====================================================
 # CONFIGURE GEMINI
 # =====================================================
 
-client = genai.Client(api_key="AQ.Ab8RN6I6PcwfipcYfRWgqnAbe08nZJmvEGZ2-RaM_2fqP9aTtA")
+client = genai.Client(api_key=get_gemini_api_key())
 
 MODEL_NAME = "gemini-flash-latest"
 
@@ -172,9 +172,7 @@ Answer:
             time.sleep(5)
 
         except Exception as e:
-
-            print("\nError while generating response:")
-            print(e)
+            print(f"\nError while generating response ({type(e).__name__}).")
             break
 
     if not success:

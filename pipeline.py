@@ -4,7 +4,6 @@ import subprocess
 import json
 import faiss
 import numpy as np
-import whisper
 import torch
 from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -96,9 +95,9 @@ def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, sta
         status_callback("Uploading audio to Gemini Flash for instant cloud transcription…")
         
     from google import genai
-    from config import GEMINI_API_KEY
+    from config import get_gemini_api_key
     
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(api_key=get_gemini_api_key())
     uploaded = client.files.upload(file=audio_path)
     
     if status_callback:
@@ -109,8 +108,9 @@ def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, sta
         "Return ONLY the transcribed spoken text. Do not add summaries, conversational remarks, timestamps, or markdown headings."
     )
     
-    models_to_try = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-flash-latest"]
+    models_to_try = ["gemini-3.5-flash", "gemini-flash-latest"]
     full_text = ""
+    model_failed = False
     for m in models_to_try:
         try:
             response = client.models.generate_content(
@@ -121,9 +121,11 @@ def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, sta
                 full_text = response.text.strip()
                 break
         except Exception:
-            continue
+            model_failed = True
             
     if not full_text:
+        if model_failed:
+            raise RuntimeError("Gemini audio transcription failed for all configured models.")
         raise RuntimeError("Gemini audio transcription failed to return text.")
 
     # Save transcript JSON & text
@@ -143,20 +145,33 @@ def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, sta
         
     return full_text
 
-def transcribe_audio(audio_path, transcript_json_path, text_txt_path, model_name="gemini", status_callback=None):
+def transcribe_audio(
+    audio_path,
+    transcript_json_path,
+    text_txt_path,
+    model_name="gemini",
+    status_callback=None,
+    allow_local_fallback=True,
+):
     """Transcribe audio using Gemini Flash (default, instant) or local OpenAI Whisper."""
     if "gemini" in str(model_name).lower():
         try:
             return transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, status_callback)
-        except Exception as e:
+        except Exception:
+            if not allow_local_fallback:
+                raise RuntimeError(
+                    "Gemini transcription failed. Check the configured key, network access, and model availability."
+                ) from None
             if status_callback:
-                status_callback(f"Gemini transcription failed ({e}), falling back to Whisper base…")
+                status_callback("Gemini transcription failed; falling back to Whisper base…")
             model_name = "base"
 
     get_ffmpeg_executable()  # Ensure ffmpeg dir is in PATH for Whisper
     if status_callback:
         status_callback(f"Loading Whisper model '{model_name}' on CPU...")
     
+    import whisper
+
     model = whisper.load_model(model_name)
     
     if status_callback:
@@ -228,7 +243,7 @@ def chunk_text(text_txt_path, chunk_json_path, status_callback=None):
     if status_callback:
         status_callback(f"Created {len(chunk_data)} chunks from {file_name}.")
 
-def rebuild_embeddings_and_index(status_callback=None):
+def rebuild_embeddings_and_index(status_callback=None, embed_model=None):
     """Generate embeddings for all chunks and create/update FAISS Index."""
     if status_callback:
         status_callback("Loading all chunk files...")
@@ -257,8 +272,9 @@ def rebuild_embeddings_and_index(status_callback=None):
     if status_callback:
         status_callback(f"Generating embeddings for {len(all_texts)} total chunks...")
         
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    embed_model = SentenceTransformer("BAAI/bge-small-en-v1.5", device=device)
+    if embed_model is None:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        embed_model = SentenceTransformer("BAAI/bge-small-en-v1.5", device=device)
     
     embeddings = embed_model.encode(
         all_texts,
