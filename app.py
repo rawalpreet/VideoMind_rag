@@ -12,6 +12,7 @@ from config import (
     MAX_UPLOAD_SIZE_MB,
     SESSION_TTL_SECONDS,
     get_app_password,
+    get_gemini_model,
     is_local_whisper_available,
 )
 
@@ -755,6 +756,7 @@ with st.sidebar:
     st.markdown('<div class="sidebar-logo">🎬 VideoMind AI</div>', unsafe_allow_html=True)
 
     # Status indicators
+    gemini_model = get_gemini_model()
     api_dot   = '<span class="dot-green">●</span>'
     gpu_dot   = '<span class="dot-green">●</span>' if torch_device == "cuda" else '<span class="dot-orange">●</span>'
     gpu_label = "GPU · CUDA" if torch_device == "cuda" else "CPU · No GPU"
@@ -762,7 +764,7 @@ with st.sidebar:
     st.markdown(f"""
     <div class="stat-card">
         <div class="stat-label">API Connection</div>
-        <div style="font-size:0.9rem; color:#94A3B8;">{api_dot} Gemini Flash · Connected</div>
+        <div style="font-size:0.9rem; color:#94A3B8;">{api_dot} {html.escape(gemini_model)} · Connected</div>
     </div>
     <div class="stat-card">
         <div class="stat-label">Compute Device</div>
@@ -931,7 +933,7 @@ Answer:"""
                     try:
                         resp = pipeline.generate_content_with_timeout(
                             gemini_client,
-                            model="gemini-3.5-flash",
+                            model=gemini_model,
                             contents=prompt,
                             timeout_seconds=CHAT_TIMEOUT_SECONDS,
                         )

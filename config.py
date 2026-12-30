@@ -10,6 +10,7 @@ MAX_UPLOAD_SIZE_MB = 50
 MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 CHAT_TIMEOUT_SECONDS = 30
 SESSION_TTL_SECONDS = 2 * 60 * 60
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 def _streamlit_secret(name):
@@ -26,6 +27,13 @@ def get_gemini_api_key():
             "Set GEMINI_API_KEY in the environment or Streamlit secrets before using Gemini."
         )
     return api_key.strip()
+
+
+def get_gemini_model():
+    for candidate in (os.environ.get("GEMINI_MODEL"), _streamlit_secret("GEMINI_MODEL")):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return DEFAULT_GEMINI_MODEL
 
 
 def get_app_password():

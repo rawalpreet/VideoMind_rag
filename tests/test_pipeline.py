@@ -162,11 +162,16 @@ def test_gemini_reports_final_exception_type_status_and_redacts_key(monkeypatch,
     monkeypatch.setattr(genai, "Client", lambda api_key: fake_client)
     monkeypatch.setattr(pipeline.time, "sleep", delays.append)
 
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     caplog.set_level(logging.ERROR, logger=pipeline.__name__)
     with pytest.raises(pipeline.GeminiTranscriptionError) as error:
         pipeline.transcribe_audio_gemini("audio.mp3", "transcript.json", "transcript.txt")
 
-    assert attempts == ["gemini-3.5-flash", "gemini-3.5-flash", "gemini-3.5-flash"]
+    assert attempts == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+    ]
     assert delays == [1, 2]
     assert error.value.exception_type == "FakeApiError"
     assert error.value.status_code == 503
@@ -318,3 +323,46 @@ def test_public_readiness_config_and_app_invariants():
     assert "MAX_UPLOAD_SIZE_BYTES" in app_src
     assert "generate_content_with_timeout" in app_src
     assert "Powered by Gemini · FAISS · BGE-small" in app_src
+    assert "get_gemini_model" in app_src
+    assert '"gemini-3.5-flash"' not in app_src
+    assert '"gemini-3.5-flash"' not in (root / "pipeline.py").read_text(encoding="utf-8")
+    assert "GEMINI_MODEL=gemini-3.5-flash-lite" in (root / ".env.example").read_text(encoding="utf-8")
+
+
+def test_get_gemini_model_reads_env_secrets_and_default(monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.setattr(config, "_streamlit_secret", lambda name: None)
+    assert config.get_gemini_model() == "gemini-3.5-flash-lite"
+
+    monkeypatch.setenv("GEMINI_MODEL", "   ")
+    monkeypatch.setattr(config, "_streamlit_secret", lambda name: "gemini-3.1-flash-lite")
+    assert config.get_gemini_model() == "gemini-3.1-flash-lite"
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-custom-flash")
+    assert config.get_gemini_model() == "gemini-custom-flash"
+
+
+def test_transcribe_audio_gemini_uses_configured_model(monkeypatch, tmp_path):
+    from google import genai
+
+    seen_models = []
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            seen_models.append(kwargs["model"])
+            return SimpleNamespace(text="hello from configured model")
+
+    class FakeFiles:
+        def upload(self, file):
+            return "uploaded-audio"
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-test-model")
+    monkeypatch.setattr(config, "get_gemini_api_key", lambda: "fake-key")
+    monkeypatch.setattr(genai, "Client", lambda api_key: SimpleNamespace(models=FakeModels(), files=FakeFiles()))
+
+    t_json = tmp_path / "transcript.json"
+    t_txt = tmp_path / "transcript.txt"
+    result = pipeline.transcribe_audio_gemini("audio.mp3", str(t_json), str(t_txt))
+
+    assert result == "hello from configured model"
+    assert seen_models == ["gemini-test-model"]

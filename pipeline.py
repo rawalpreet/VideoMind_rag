@@ -320,7 +320,7 @@ def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, sta
         status_callback("Uploading audio to Gemini Flash for instant cloud transcription…")
         
     from google import genai
-    from config import get_gemini_api_key
+    from config import get_gemini_api_key, get_gemini_model
     
     client = genai.Client(api_key=get_gemini_api_key())
     try:
@@ -337,7 +337,7 @@ def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, sta
         "Return ONLY the transcribed spoken text. Do not add summaries, conversational remarks, timestamps, or markdown headings."
     )
     
-    model = "gemini-3.5-flash"
+    model = get_gemini_model()
     try:
         response = _generate_transcription_with_retry(
             client, model, uploaded, prompt
