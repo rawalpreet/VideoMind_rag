@@ -28,6 +28,13 @@ def get_gemini_api_key():
     return api_key.strip()
 
 
+def get_app_password():
+    for candidate in (os.environ.get("APP_PASSWORD"), _streamlit_secret("APP_PASSWORD")):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return None
+
+
 def is_local_whisper_enabled():
     enabled = os.environ.get("ENABLE_LOCAL_WHISPER")
     if enabled is None:

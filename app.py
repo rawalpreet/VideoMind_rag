@@ -4,14 +4,14 @@ import time
 import uuid
 import json
 import streamlit as st
-import torch
-from gtts import gTTS
 
+import auth
 from config import (
     CHAT_TIMEOUT_SECONDS,
     MAX_UPLOAD_SIZE_BYTES,
     MAX_UPLOAD_SIZE_MB,
     SESSION_TTL_SECONDS,
+    get_app_password,
     is_local_whisper_available,
 )
 
@@ -468,6 +468,208 @@ pre, code {
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# AUTHENTICATION GATE  (blocks everything before login)
+# ─────────────────────────────────────────────────────────────────────────────
+def render_auth_gate():
+    app_password = get_app_password()
+    if app_password is not None and auth.is_authenticated(st.session_state):
+        return
+
+    st.markdown("""
+    <style>
+    section[data-testid="stSidebar"],
+    [data-testid="stSidebarCollapsedControl"] {
+        display: none !important;
+    }
+    .block-container {
+        max-width: 480px !important;
+        padding: 4.5rem 1.25rem 2.5rem !important;
+    }
+    .login-brand {
+        text-align: center;
+        margin-bottom: 1.35rem;
+    }
+    .login-icon {
+        font-size: 2.75rem;
+        line-height: 1;
+        margin-bottom: 0.5rem;
+    }
+    .login-title {
+        font-size: clamp(1.65rem, 5vw, 2.2rem);
+        font-weight: 800;
+        line-height: 1.15;
+        background: linear-gradient(90deg, #A78BFA, #7C3AED, #EC4899);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        letter-spacing: -0.03em;
+        margin: 0;
+    }
+    .login-sub {
+        color: #94A3B8;
+        font-size: 0.92rem;
+        line-height: 1.5;
+        margin-top: 0.45rem;
+        overflow-wrap: anywhere;
+    }
+    .login-card {
+        background: rgba(17, 17, 42, 0.92);
+        border: 1px solid rgba(124, 58, 237, 0.35);
+        border-radius: 18px;
+        padding: 1.5rem 1.4rem;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+        color: #CBD5E1;
+        font-size: 0.92rem;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+    }
+    .login-card h3 {
+        margin: 0 0 0.65rem;
+        color: #E2E8F0;
+        font-size: 1.1rem;
+    }
+    .login-card code {
+        background: rgba(124, 58, 237, 0.16);
+        color: #C4B5FD;
+        border-radius: 6px;
+        padding: 1px 6px;
+        font-size: 0.86rem;
+    }
+    .login-card pre {
+        background: #0F0F1A;
+        border: 1px solid rgba(124, 58, 237, 0.25);
+        border-radius: 10px;
+        padding: 0.75rem 0.9rem;
+        margin: 0.6rem 0;
+        color: #E2E8F0;
+        overflow-x: auto;
+    }
+    .login-note {
+        text-align: center;
+        color: #64748B;
+        font-size: 0.78rem;
+        line-height: 1.45;
+        margin-top: 1rem;
+    }
+    [data-testid="stForm"] {
+        background: rgba(17, 17, 42, 0.92) !important;
+        border: 1px solid rgba(124, 58, 237, 0.35) !important;
+        border-radius: 18px !important;
+        padding: 1.6rem 1.45rem 1.35rem !important;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45) !important;
+    }
+    [data-testid="stTextInput"] label {
+        color: #CBD5E1 !important;
+        font-weight: 600 !important;
+        font-size: 0.88rem !important;
+    }
+    [data-testid="stTextInput"] input {
+        background: #1A1A2E !important;
+        border: 1px solid rgba(124, 58, 237, 0.35) !important;
+        border-radius: 10px !important;
+        color: #E2E8F0 !important;
+        font-size: 1rem !important;
+        min-height: 44px !important;
+    }
+    [data-testid="stTextInput"] input:focus {
+        border-color: #7C3AED !important;
+        box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.2) !important;
+    }
+    [data-testid="stFormSubmitButton"] > button {
+        width: 100% !important;
+        background: linear-gradient(90deg, #7C3AED, #6D28D9) !important;
+        color: white !important;
+        border: none !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+        font-size: 0.98rem !important;
+        min-height: 46px !important;
+        margin-top: 0.35rem !important;
+        box-shadow: 0 4px 15px rgba(124, 58, 237, 0.3) !important;
+        transition: all 0.2s ease !important;
+    }
+    [data-testid="stFormSubmitButton"] > button:hover {
+        background: linear-gradient(90deg, #6D28D9, #5B21B6) !important;
+        box-shadow: 0 6px 20px rgba(124, 58, 237, 0.45) !important;
+        transform: translateY(-1px) !important;
+    }
+    @media (max-width: 640px) {
+        .block-container {
+            max-width: 100% !important;
+            padding: 2rem 0.9rem 2rem !important;
+        }
+        [data-testid="stForm"] {
+            padding: 1.25rem 1.05rem 1.15rem !important;
+            border-radius: 14px !important;
+        }
+        .login-card {
+            padding: 1.25rem 1.05rem;
+            border-radius: 14px;
+        }
+    }
+    </style>
+    <div class="login-brand">
+        <div class="login-icon">🎬</div>
+        <h1 class="login-title">VideoMind AI</h1>
+        <div class="login-sub">Private RAG Workspace · Enter your access password to continue</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    if app_password is None:
+        st.session_state[auth.AUTH_STATE_KEY] = False
+        st.markdown("""
+        <div class="login-card">
+            <h3>Setup Required</h3>
+            <p>Access is blocked because <code>APP_PASSWORD</code> is not configured.</p>
+            <p>Set it in Streamlit Secrets (<code>.streamlit/secrets.toml</code> or Streamlit Cloud):</p>
+            <pre>APP_PASSWORD = "your-strong-password"</pre>
+            <p>Or set it in your environment / local <code>.env</code> file:</p>
+            <pre>APP_PASSWORD=your-strong-password</pre>
+            <p style="margin-bottom:0; color:#94A3B8; font-size:0.84rem;">
+                Restart or redeploy the app after adding the secret.
+            </p>
+        </div>
+        """, unsafe_allow_html=True)
+        st.stop()
+
+    remaining_lockout = auth.get_remaining_lockout_seconds(st.session_state)
+    if remaining_lockout > 0:
+        st.warning(
+            f"Too many wrong attempts. Please wait {remaining_lockout} "
+            f"second{'s' if remaining_lockout != 1 else ''} before trying again."
+        )
+
+    with st.form("login_form", clear_on_submit=True):
+        entered_password = st.text_input(
+            "Access Password",
+            type="password",
+            placeholder="Enter password",
+            autocomplete="current-password",
+        )
+        submitted = st.form_submit_button("🔓  Sign In", use_container_width=True)
+
+    if submitted:
+        result = auth.attempt_login(st.session_state, entered_password, app_password)
+        if result["ok"]:
+            st.rerun()
+        elif result["status"] == "rate_limited":
+            st.warning(result["error"])
+        else:
+            st.error(result["error"])
+
+    st.markdown(
+        '<div class="login-note">Each browser session stays private and is isolated from other sessions.</div>',
+        unsafe_allow_html=True,
+    )
+    st.stop()
+
+
+render_auth_gate()
+
+import torch
+from gtts import gTTS
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # CACHED RESOURCE LOADERS
 # ─────────────────────────────────────────────────────────────────────────────
 @st.cache_resource(show_spinner=False)
@@ -594,13 +796,20 @@ with st.sidebar:
 
     if st.button("🧹  Delete My Session Data", use_container_width=True):
         pipeline.delete_session_data(session_dirs)
-        st.session_state.messages = []
-        st.session_state.session_id = uuid.uuid4().hex
+        auth.reset_private_session_state(st.session_state)
+        st.rerun()
+
+    if st.button("🔒  Log Out", use_container_width=True):
+        auth.logout_session(
+            st.session_state,
+            delete_fn=pipeline.delete_session_data,
+            session_dirs=session_dirs,
+        )
         st.rerun()
 
     st.markdown(
         "<div style='text-align:center; font-size:0.74rem; color:#64748B; margin-top:8px;'>"
-        "Uploads and transcripts are private to this browser session and auto-delete after 2 hours of inactivity."
+        "Uploads and transcripts are private to this browser session, cleared on logout, and auto-delete after 2 hours of inactivity."
         "</div>",
         unsafe_allow_html=True,
     )
