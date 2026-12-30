@@ -1,13 +1,19 @@
+import logging
 import os
+import re
 import shutil
 import subprocess
 import json
+import time
+import traceback
 import faiss
 import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from config import is_local_whisper_available
+
+logger = logging.getLogger(__name__)
 
 # Configuration
 VIDEO_FOLDER = "videos"
@@ -90,6 +96,71 @@ def extract_audio(video_path, audio_path, status_callback=None):
     if status_callback:
         status_callback("Audio extraction completed.")
 
+class GeminiTranscriptionError(RuntimeError):
+    def __init__(self, original_exception):
+        self.exception_type = type(original_exception).__name__
+        self.status_code = _exception_status_code(original_exception)
+        self.safe_message = _redact_sensitive_text(str(original_exception))
+        super().__init__(self.safe_message)
+
+
+def _exception_status_code(exc):
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(exc, "code", None)
+    try:
+        return int(status)
+    except (TypeError, ValueError):
+        return None
+
+
+def _redact_sensitive_text(text):
+    from config import get_gemini_api_key
+
+    try:
+        api_key = get_gemini_api_key()
+    except Exception:
+        api_key = None
+    if api_key:
+        text = text.replace(api_key, "[REDACTED]")
+    text = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED]", text)
+    text = re.sub(r"AQ\.[0-9A-Za-z_.-]{16,}", "[REDACTED]", text)
+    return re.sub(
+        r"([?&](?:key|api_key)=)[^&\s'\"]+",
+        r"\1[REDACTED]",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
+def _log_gemini_exception(model, exc):
+    details = "".join(
+        traceback.format_exception(type(exc), exc, exc.__traceback__)
+    )
+    logger.error(
+        "Gemini transcription request failed for model %s (type=%s, status=%s):\n%s",
+        model,
+        type(exc).__name__,
+        _exception_status_code(exc),
+        _redact_sensitive_text(details),
+    )
+
+
+def _generate_transcription_with_retry(client, model, uploaded, prompt):
+    for attempt in range(3):
+        try:
+            return client.models.generate_content(
+                model=model,
+                contents=[uploaded, prompt],
+            )
+        except Exception as exc:
+            status_code = _exception_status_code(exc)
+            _log_gemini_exception(model, exc)
+            if status_code not in {429, 503} or attempt == 2:
+                raise
+            time.sleep(1 + attempt)
+
+
 def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, status_callback=None):
     """Transcribe audio instantly using Gemini Flash Audio API on Google Cloud (0% server CPU)."""
     if status_callback:
@@ -99,7 +170,11 @@ def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, sta
     from config import get_gemini_api_key
     
     client = genai.Client(api_key=get_gemini_api_key())
-    uploaded = client.files.upload(file=audio_path)
+    try:
+        uploaded = client.files.upload(file=audio_path)
+    except Exception as exc:
+        _log_gemini_exception("file upload", exc)
+        raise GeminiTranscriptionError(exc) from None
     
     if status_callback:
         status_callback("Transcribing with Gemini Flash AI…")
@@ -109,25 +184,18 @@ def transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, sta
         "Return ONLY the transcribed spoken text. Do not add summaries, conversational remarks, timestamps, or markdown headings."
     )
     
-    models_to_try = ["gemini-3.5-flash", "gemini-flash-latest"]
-    full_text = ""
-    model_failed = False
-    for m in models_to_try:
-        try:
-            response = client.models.generate_content(
-                model=m,
-                contents=[uploaded, prompt]
-            )
-            if response and response.text:
-                full_text = response.text.strip()
-                break
-        except Exception:
-            model_failed = True
-            
-    if not full_text:
-        if model_failed:
-            raise RuntimeError("Gemini audio transcription failed for all configured models.")
-        raise RuntimeError("Gemini audio transcription failed to return text.")
+    model = "gemini-3.5-flash"
+    try:
+        response = _generate_transcription_with_retry(
+            client, model, uploaded, prompt
+        )
+    except Exception as exc:
+        raise GeminiTranscriptionError(exc) from None
+    if not response or not response.text:
+        err = RuntimeError(f"{model} returned no transcript text.")
+        _log_gemini_exception(model, err)
+        raise GeminiTranscriptionError(err)
+    full_text = response.text.strip()
 
     # Save transcript JSON & text
     video_name = os.path.basename(audio_path).replace(".mp3", ".mp4")
@@ -162,11 +230,13 @@ def transcribe_audio(
     if not use_local_whisper:
         try:
             return transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, status_callback)
-        except Exception:
+        except Exception as exc:
+            if not isinstance(exc, GeminiTranscriptionError):
+                _log_gemini_exception("transcription", exc)
             if not (allow_local_fallback and local_whisper_available):
-                raise RuntimeError(
-                    "Gemini transcription failed. Check the configured key, network access, and model availability."
-                ) from None
+                if isinstance(exc, GeminiTranscriptionError):
+                    raise
+                raise GeminiTranscriptionError(exc) from None
             if status_callback:
                 status_callback("Gemini transcription failed; falling back to Whisper base…")
             model_name = "base"

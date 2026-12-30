@@ -736,7 +736,15 @@ with tab_manager:
                     st.rerun()
 
                 except Exception as e:
-                    status_box.error(f"❌ Pipeline error: {e}")
+                    status_code = getattr(e, "status_code", None)
+                    status_text = f", status {status_code}" if status_code is not None else ""
+                    error_type = getattr(e, "exception_type", type(e).__name__)
+                    safe_message = getattr(e, "safe_message", None)
+                    if safe_message is None:
+                        safe_message = pipeline._redact_sensitive_text(str(e))
+                    status_box.error(
+                        f"❌ Pipeline error ({error_type}{status_text}): {safe_message}"
+                    )
 
     # ── RIGHT: Indexed Files ─────────────────────────────────────────────────
     with col_right:
