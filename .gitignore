@@ -26,3 +26,5 @@ whisper/
 *.m4a
 *.aac
 *.ogg
+
+sessions/

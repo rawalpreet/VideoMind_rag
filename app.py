@@ -1,3 +1,4 @@
+import html
 import os
 import time
 import uuid
@@ -6,6 +7,14 @@ import streamlit as st
 import torch
 from gtts import gTTS
 
+from config import (
+    CHAT_TIMEOUT_SECONDS,
+    MAX_UPLOAD_SIZE_BYTES,
+    MAX_UPLOAD_SIZE_MB,
+    SESSION_TTL_SECONDS,
+    is_local_whisper_available,
+)
+
 # ─────────────────────────────────────────────────────────────────────────────
 # PAGE CONFIG  (must be first Streamlit call)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -13,13 +22,10 @@ st.set_page_config(
     page_title="VideoMind AI – RAG Agent",
     page_icon="🎬",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
-CACHE_AUDIO_DIR = os.path.join("audios", "response_cache")
-REQUIRED_DIRS = ["videos", "audios", "transcripts", "texts", "chunks", "embeddings", "vector_db", CACHE_AUDIO_DIR]
-for d in REQUIRED_DIRS:
-    os.makedirs(d, exist_ok=True)
+SESSION_CLEANUP_INTERVAL_SECONDS = 10 * 60
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -30,48 +36,85 @@ st.markdown("""
 /* ── Google Font ─────────────────────────────────────────── */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
 
-html, body, [class*="css"], [class*="st-"] {
+html, body, .stApp {
+    font-family: 'Inter', sans-serif;
+    overflow-x: hidden;
+    max-width: 100%;
+}
+
+/* Keep Inter for UI text without overriding Streamlit's Material icon font */
+.stMarkdown, .stText, .stCaption, .stAlert, .stSelectbox,
+.stButton button, [data-testid="stChatInput"] textarea, [data-testid="stMetric"] {
     font-family: 'Inter', sans-serif;
 }
 
-/* ── App background ──────────────────────────────────────── */
+/* Ensure sidebar toggle and other Material icons render as icons, never raw text */
+[data-testid="stIconMaterial"],
+.material-symbols-rounded,
+.material-symbols-outlined,
+.material-icons {
+    font-family: 'Material Symbols Rounded', 'Material Icons', sans-serif !important;
+    font-feature-settings: 'liga';
+    -webkit-font-feature-settings: 'liga';
+    font-variant-ligatures: normal;
+}
+
+/* ── App background & overflow guard ─────────────────────── */
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"] {
+    overflow-x: hidden;
+    max-width: 100%;
+}
 .stApp {
     background: linear-gradient(135deg, #0F0F1A 0%, #16213E 60%, #0F0F1A 100%);
+}
+.block-container {
+    max-width: 1200px;
+    padding: 1.5rem 2rem 2.5rem;
+    box-sizing: border-box;
 }
 
 /* ── Hero header ─────────────────────────────────────────── */
 .hero-wrap {
     text-align: center;
-    padding: 2.5rem 1rem 1.5rem;
+    padding: 2rem 1rem 1.4rem;
     border-bottom: 1px solid rgba(124,58,237,0.25);
-    margin-bottom: 1.5rem;
+    margin-bottom: 1.25rem;
 }
 .hero-title {
-    font-size: 2.8rem;
+    font-size: clamp(1.65rem, 4vw, 2.75rem);
     font-weight: 800;
+    line-height: 1.15;
     background: linear-gradient(90deg, #A78BFA, #7C3AED, #EC4899);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    letter-spacing: -1px;
+    letter-spacing: -0.03em;
     margin: 0;
 }
 .hero-sub {
     color: #94A3B8;
-    font-size: 1.05rem;
+    font-size: clamp(0.85rem, 1.8vw, 1.05rem);
+    line-height: 1.5;
     margin-top: 6px;
+    overflow-wrap: anywhere;
 }
 .hero-badge {
     display: inline-block;
+    max-width: 100%;
+    box-sizing: border-box;
     background: rgba(124,58,237,0.15);
     border: 1px solid rgba(124,58,237,0.4);
     color: #A78BFA;
-    font-size: 0.78rem;
+    font-size: clamp(0.66rem, 1.2vw, 0.78rem);
     font-weight: 600;
     border-radius: 20px;
-    padding: 3px 12px;
+    padding: 4px 12px;
     margin-top: 10px;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
+    white-space: normal;
+    line-height: 1.35;
 }
 
 /* ── Sidebar ──────────────────────────────────────────────── */
@@ -80,13 +123,13 @@ section[data-testid="stSidebar"] {
     border-right: 1px solid rgba(124,58,237,0.2) !important;
 }
 .sidebar-logo {
-    font-size: 1.5rem;
+    font-size: 1.4rem;
     font-weight: 800;
     background: linear-gradient(90deg, #A78BFA, #7C3AED);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     text-align: center;
-    padding: 1rem 0 0.5rem;
+    padding: 0.75rem 0 0.5rem;
     border-bottom: 1px solid rgba(124,58,237,0.2);
     margin-bottom: 1rem;
 }
@@ -94,8 +137,9 @@ section[data-testid="stSidebar"] {
     background: rgba(124,58,237,0.08);
     border: 1px solid rgba(124,58,237,0.2);
     border-radius: 12px;
-    padding: 14px 16px;
+    padding: 12px 14px;
     margin-bottom: 10px;
+    overflow-wrap: anywhere;
 }
 .stat-label {
     font-size: 0.72rem;
@@ -121,21 +165,27 @@ section[data-testid="stSidebar"] {
 
 /* ── Tabs ─────────────────────────────────────────────────── */
 .stTabs [data-baseweb="tab-list"] {
-    gap: 4px;
+    gap: 6px;
     background: rgba(255,255,255,0.03);
     border-radius: 12px;
     padding: 4px;
     border: 1px solid rgba(124,58,237,0.15);
+    max-width: 100%;
+    box-sizing: border-box;
+    flex-wrap: wrap;
 }
 .stTabs [data-baseweb="tab"] {
     border-radius: 9px;
     font-size: 0.9rem;
     font-weight: 600;
     color: #94A3B8;
-    padding: 10px 24px;
+    padding: 10px 20px;
     background: transparent;
     border: none;
     transition: all 0.2s;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.25;
 }
 .stTabs [aria-selected="true"] {
     background: rgba(124,58,237,0.25) !important;
@@ -149,6 +199,8 @@ section[data-testid="stSidebar"] {
     padding: 4px;
     margin-bottom: 8px;
     animation: msgIn 0.25s ease-out;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 @keyframes msgIn {
     from { opacity: 0; transform: translateY(8px); }
@@ -161,16 +213,19 @@ section[data-testid="stSidebar"] {
     border: 1px solid rgba(124,58,237,0.2);
     border-left: 3px solid #7C3AED;
     border-radius: 10px;
-    padding: 12px 16px;
+    padding: 12px 14px;
     margin-bottom: 10px;
     font-size: 0.9rem;
     color: #CBD5E1;
     line-height: 1.6;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 .chunk-meta {
     font-size: 0.75rem;
     color: #64748B;
     margin-bottom: 6px;
+    overflow-wrap: anywhere;
 }
 .score-badge {
     display: inline-block;
@@ -181,7 +236,7 @@ section[data-testid="stSidebar"] {
     padding: 1px 9px;
     font-size: 0.73rem;
     font-weight: 600;
-    margin-left: 8px;
+    margin-left: 6px;
 }
 
 /* ── Upload area ──────────────────────────────────────────── */
@@ -191,9 +246,15 @@ section[data-testid="stSidebar"] {
     padding: 10px !important;
     background: rgba(124,58,237,0.04) !important;
     transition: border-color 0.2s;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 [data-testid="stFileUploader"]:hover {
     border-color: rgba(124,58,237,0.6) !important;
+}
+[data-testid="stFileUploaderDropzone"] {
+    flex-wrap: wrap !important;
+    gap: 8px;
 }
 
 /* ── Progress bar ─────────────────────────────────────────── */
@@ -210,7 +271,10 @@ section[data-testid="stSidebar"] {
     border-radius: 10px !important;
     font-weight: 600 !important;
     font-size: 0.95rem !important;
-    padding: 0.55rem 1.5rem !important;
+    padding: 0.6rem 1.25rem !important;
+    min-height: 44px !important;
+    white-space: normal !important;
+    line-height: 1.25 !important;
     transition: all 0.2s ease !important;
     box-shadow: 0 4px 15px rgba(124,58,237,0.3) !important;
 }
@@ -236,21 +300,41 @@ section[data-testid="stSidebar"] {
 /* ── Selectbox ────────────────────────────────────────────── */
 [data-baseweb="select"] {
     border-radius: 10px !important;
+    max-width: 100%;
 }
 
 /* ── Info / Success / Error ───────────────────────────────── */
 .stAlert {
     border-radius: 12px !important;
     border-left-width: 4px !important;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
-/* ── Audio player ─────────────────────────────────────────── */
+/* ── Metrics ──────────────────────────────────────────────── */
+[data-testid="stMetric"] {
+    background: rgba(124,58,237,0.08);
+    border: 1px solid rgba(124,58,237,0.2);
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+/* ── Audio player & media ─────────────────────────────────── */
+audio, img {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box;
+}
 audio {
-    width: 100%;
     border-radius: 10px;
     background: #1A1A2E;
     margin-top: 6px;
     filter: hue-rotate(240deg) saturate(0.7);
+}
+pre, code {
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
 }
 
 /* ── Indexed file card ────────────────────────────────────── */
@@ -261,30 +345,52 @@ audio {
     background: rgba(255,255,255,0.03);
     border: 1px solid rgba(124,58,237,0.18);
     border-radius: 12px;
-    padding: 12px 16px;
+    padding: 12px 14px;
     margin-bottom: 8px;
+    max-width: 100%;
+    box-sizing: border-box;
 }
-.file-icon { font-size: 1.5rem; }
-.file-name { font-weight: 600; color: #E2E8F0; font-size: 0.95rem; }
-.file-size { font-size: 0.78rem; color: #64748B; }
+.file-card > div:last-child {
+    min-width: 0;
+    flex: 1;
+}
+.file-icon { font-size: 1.4rem; flex-shrink: 0; }
+.file-name {
+    font-weight: 600;
+    color: #E2E8F0;
+    font-size: 0.94rem;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.file-size {
+    font-size: 0.78rem;
+    color: #64748B;
+    overflow-wrap: anywhere;
+}
 
 /* ── Welcome card ─────────────────────────────────────────── */
 .welcome-card {
     text-align: center;
-    padding: 3rem 2rem;
+    padding: 2.5rem 1.5rem;
     border: 2px dashed rgba(124,58,237,0.3);
     border-radius: 18px;
     background: rgba(124,58,237,0.04);
     margin-top: 1rem;
+    box-sizing: border-box;
 }
-.welcome-icon { font-size: 3.5rem; margin-bottom: 1rem; }
+.welcome-icon { font-size: 3rem; margin-bottom: 0.85rem; }
 .welcome-title {
-    font-size: 1.3rem;
+    font-size: 1.25rem;
     font-weight: 700;
     color: #E2E8F0;
     margin-bottom: 0.5rem;
 }
-.welcome-desc { color: #64748B; font-size: 0.95rem; line-height: 1.6; }
+.welcome-desc {
+    color: #94A3B8;
+    font-size: 0.94rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
 
 /* ── Pipeline step row ────────────────────────────────────── */
 .step-row {
@@ -296,6 +402,7 @@ audio {
     margin-bottom: 6px;
     font-size: 0.88rem;
     font-weight: 500;
+    overflow-wrap: anywhere;
 }
 .step-done   { background: rgba(52,211,153,0.08); color: #34D399; border: 1px solid rgba(52,211,153,0.2); }
 .step-active { background: rgba(124,58,237,0.1);  color: #A78BFA; border: 1px solid rgba(124,58,237,0.3); }
@@ -303,53 +410,59 @@ audio {
 
 /* ── Responsive: Tablet (≤900px) ─────────────────────────── */
 @media (max-width: 900px) {
-    .hero-title { font-size: 2rem; }
-    .hero-sub   { font-size: 0.92rem; }
-    .stTabs [data-baseweb="tab"] { padding: 8px 14px; font-size: 0.82rem; }
+    .block-container { padding: 1.25rem 1.25rem 2rem; }
+    .hero-wrap { padding: 1.5rem 0.75rem 1.15rem; }
+    .stTabs [data-baseweb="tab"] { padding: 9px 14px; font-size: 0.84rem; }
 }
 
-/* ── Responsive: Mobile (≤600px) ─────────────────────────── */
-@media (max-width: 600px) {
-    .hero-title { font-size: 1.5rem; letter-spacing: -0.5px; }
-    .hero-sub   { font-size: 0.82rem; }
-    .hero-wrap  { padding: 1.5rem 0.5rem 1rem; }
-    .hero-badge { font-size: 0.68rem; padding: 2px 8px; }
+/* ── Responsive: Mobile (≤640px, down to 360px) ──────────── */
+@media (max-width: 640px) {
+    .block-container { padding: 0.9rem 0.75rem 2rem !important; }
+    .hero-wrap { padding: 1.2rem 0.4rem 1rem; margin-bottom: 1rem; }
+    .hero-badge { padding: 4px 10px; }
 
-    /* Stack the Video Manager columns vertically */
-    [data-testid="stHorizontalBlock"] { flex-direction: column !important; }
-    [data-testid="stHorizontalBlock"] > * { width: 100% !important; min-width: 100% !important; flex: none !important; }
+    /* Stack multi-column content cleanly on phones */
+    [data-testid="stMain"] [data-testid="stHorizontalBlock"] {
+        flex-direction: column !important;
+        gap: 0.75rem !important;
+    }
+    [data-testid="stMain"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        width: 100% !important;
+        min-width: 100% !important;
+        flex: none !important;
+    }
 
-    /* Bigger tap targets for buttons */
-    .stButton > button { font-size: 1rem !important; padding: 0.7rem 1rem !important; }
+    /* Full-width balanced tabs on narrow screens */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 4px;
+        padding: 4px;
+    }
+    .stTabs [data-baseweb="tab"] {
+        flex: 1 1 0%;
+        justify-content: center;
+        text-align: center;
+        padding: 8px 6px;
+        font-size: 0.8rem;
+    }
 
-    /* Larger chat input on mobile */
+    /* Comfortable touch targets */
+    .stButton > button { font-size: 0.95rem !important; padding: 0.65rem 1rem !important; }
     [data-testid="stChatInput"] textarea { font-size: 1rem !important; }
 
-    /* Tabs full-width on mobile */
-    .stTabs [data-baseweb="tab"] { padding: 8px 10px; font-size: 0.78rem; }
-
-    /* Stat cards compact */
+    /* Compact cards */
     .stat-card { padding: 10px 12px; }
-    .stat-value { font-size: 1.1rem; }
-
-    /* File card compact */
-    .file-card { padding: 10px 12px; gap: 8px; }
+    .stat-value { font-size: 1.15rem; }
+    .file-card { padding: 10px 12px; gap: 10px; }
     .file-icon { font-size: 1.2rem; }
-
-    /* Welcome card */
-    .welcome-card { padding: 2rem 1rem; }
-    .welcome-icon { font-size: 2.5rem; }
+    .welcome-card { padding: 1.75rem 1rem; }
+    .welcome-icon { font-size: 2.4rem; }
     .welcome-title { font-size: 1.1rem; }
-
-    /* Chunk cards */
-    .chunk-card { font-size: 0.82rem; padding: 10px 12px; }
-
-    /* Sidebar always overlays on mobile (Streamlit default), shrink logo */
+    .welcome-desc { font-size: 0.88rem; }
+    .chunk-card { font-size: 0.84rem; padding: 10px 12px; }
+    .score-badge { margin-left: 0; margin-top: 4px; }
     .sidebar-logo { font-size: 1.2rem; }
+    [data-testid="stFileUploader"] { padding: 8px !important; }
 }
-
-/* ── Ensure images and audio stretch full-width ──────────── */
-audio { width: 100% !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -361,21 +474,25 @@ audio { width: 100% !important; }
 def load_core_resources():
     from sentence_transformers import SentenceTransformer
     from google import genai
+    from google.genai import types
     from config import get_gemini_api_key
     device = "cuda" if torch.cuda.is_available() else "cpu"
     embed_model = SentenceTransformer("BAAI/bge-small-en-v1.5", device=device)
-    client = genai.Client(api_key=get_gemini_api_key())
+    client = genai.Client(
+        api_key=get_gemini_api_key(),
+        http_options=types.HttpOptions(timeout=CHAT_TIMEOUT_SECONDS * 1000),
+    )
     return embed_model, client, device
 
 
-def load_faiss_data(expected_dimension):
+def load_faiss_data(vector_db_dir, expected_dimension):
     import faiss
-    INDEX_PATH  = "vector_db/faiss_index.bin"
-    META_PATH   = "vector_db/metadata.json"
-    if os.path.exists(INDEX_PATH) and os.path.exists(META_PATH):
+    index_path = os.path.join(vector_db_dir, "faiss_index.bin")
+    meta_path = os.path.join(vector_db_dir, "metadata.json")
+    if os.path.exists(index_path) and os.path.exists(meta_path):
         try:
-            idx = faiss.read_index(INDEX_PATH)
-            with open(META_PATH, "r", encoding="utf-8") as f:
+            idx = faiss.read_index(index_path)
+            with open(meta_path, "r", encoding="utf-8") as f:
                 meta = json.load(f)
             if idx.d != expected_dimension:
                 return None, None
@@ -387,24 +504,46 @@ def load_faiss_data(expected_dimension):
     return None, None
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# SESSION STATE & PRIVATE STORAGE
+# ─────────────────────────────────────────────────────────────────────────────
+import pipeline
+
+if "session_id" not in st.session_state:
+    st.session_state.session_id = uuid.uuid4().hex
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+session_id = st.session_state.session_id
+session_dirs = pipeline.get_session_dirs(session_id)
+CACHE_AUDIO_DIR = session_dirs["response_cache"]
+
+now = time.time()
+last_cleanup = st.session_state.get("last_cleanup_at", 0)
+if now - last_cleanup >= SESSION_CLEANUP_INTERVAL_SECONDS:
+    pipeline.cleanup_old_sessions(
+        max_age_seconds=SESSION_TTL_SECONDS,
+        active_session_id=session_id,
+        now=now,
+    )
+    st.session_state.last_cleanup_at = now
+
+local_whisper_available = is_local_whisper_available()
+
 with st.spinner("Loading AI models…"):
     embed_model, gemini_client, torch_device = load_core_resources()
 
 embedding_dimension = embed_model.get_embedding_dimension()
-index, metadata = load_faiss_data(embedding_dimension)
-if index is None and any(name.endswith(".json") for name in os.listdir("chunks")):
-    import pipeline
-
-    with st.spinner("Rebuilding the vector index for the current embedding model…"):
-        pipeline.rebuild_embeddings_and_index(embed_model=embed_model)
-    index, metadata = load_faiss_data(embedding_dimension)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SESSION STATE
-# ─────────────────────────────────────────────────────────────────────────────
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+index, metadata = load_faiss_data(session_dirs["vector_db"], embedding_dimension)
+if index is None and any(name.endswith(".json") for name in os.listdir(session_dirs["chunks"])):
+    with st.spinner("Rebuilding your vector index for the current embedding model…"):
+        pipeline.rebuild_embeddings_and_index(
+            embed_model=embed_model,
+            chunk_folder=session_dirs["chunks"],
+            embeddings_folder=session_dirs["embeddings"],
+            vector_db_folder=session_dirs["vector_db"],
+        )
+    index, metadata = load_faiss_data(session_dirs["vector_db"], embedding_dimension)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -416,7 +555,7 @@ with st.sidebar:
     # Status indicators
     api_dot   = '<span class="dot-green">●</span>'
     gpu_dot   = '<span class="dot-green">●</span>' if torch_device == "cuda" else '<span class="dot-orange">●</span>'
-    gpu_label = f"GPU · CUDA" if torch_device == "cuda" else "CPU · No GPU"
+    gpu_label = "GPU · CUDA" if torch_device == "cuda" else "CPU · No GPU"
 
     st.markdown(f"""
     <div class="stat-card">
@@ -429,20 +568,20 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
 
-    # FAISS Stats
+    # FAISS Stats (session-private)
     if index is not None:
         unique_vids = len(set(m["source_file"] for m in metadata))
         st.markdown(f"""
         <div class="stat-card">
-            <div class="stat-label">Vector Database</div>
+            <div class="stat-label">Your Vector Database</div>
             <div class="stat-value">{index.ntotal:,}</div>
-            <div class="stat-sub">chunks · {unique_vids} video{"s" if unique_vids != 1 else ""} · dim {index.d}</div>
+            <div class="stat-sub">chunks · {unique_vids} file{"s" if unique_vids != 1 else ""} · dim {index.d}</div>
         </div>
         """, unsafe_allow_html=True)
     else:
         st.markdown("""
         <div class="stat-card">
-            <div class="stat-label">Vector Database</div>
+            <div class="stat-label">Your Vector Database</div>
             <div style="font-size:0.85rem; color:#F87171;">● Not initialized — upload a video first</div>
         </div>
         """, unsafe_allow_html=True)
@@ -453,6 +592,19 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
+    if st.button("🧹  Delete My Session Data", use_container_width=True):
+        pipeline.delete_session_data(session_dirs)
+        st.session_state.messages = []
+        st.session_state.session_id = uuid.uuid4().hex
+        st.rerun()
+
+    st.markdown(
+        "<div style='text-align:center; font-size:0.74rem; color:#64748B; margin-top:8px;'>"
+        "Uploads and transcripts are private to this browser session and auto-delete after 2 hours of inactivity."
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
     # Chat count info
     msg_count = len([m for m in st.session_state.messages if m["role"] == "user"])
     st.markdown(f"<div style='text-align:center; font-size:0.78rem; color:#475569; margin-top:10px;'>{msg_count} question{"s" if msg_count != 1 else ""} asked this session</div>", unsafe_allow_html=True)
@@ -461,11 +613,16 @@ with st.sidebar:
 # ─────────────────────────────────────────────────────────────────────────────
 # HERO HEADER
 # ─────────────────────────────────────────────────────────────────────────────
-st.markdown("""
+badge_text = (
+    "Powered by Gemini · Whisper · FAISS · BGE-small"
+    if local_whisper_available
+    else "Powered by Gemini · FAISS · BGE-small"
+)
+st.markdown(f"""
 <div class="hero-wrap">
     <div class="hero-title">🎬 VideoMind AI</div>
     <div class="hero-sub">Retrieval-Augmented Generation · Ask anything about your videos</div>
-    <div class="hero-badge">Powered by Gemini · Whisper · FAISS · BGE-small</div>
+    <div class="hero-badge">{badge_text}</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -508,13 +665,15 @@ with tab_chat:
                     if msg.get("sources"):
                         with st.expander(f"📚 View {len(msg['sources'])} retrieved source segments"):
                             for i, src in enumerate(msg["sources"]):
+                                safe_file = html.escape(str(src["file"]))
+                                safe_text = html.escape(str(src["text"]))
                                 st.markdown(f"""
                                 <div class="chunk-card">
                                     <div class="chunk-meta">
-                                        📄 <strong>{src['file']}</strong> &nbsp;·&nbsp; Chunk #{src.get('chunk_id', i+1)}
+                                        📄 <strong>{safe_file}</strong> &nbsp;·&nbsp; Chunk #{src.get('chunk_id', i+1)}
                                         <span class="score-badge">score {src['score']:.3f}</span>
                                     </div>
-                                    {src['text']}
+                                    {safe_text}
                                 </div>
                                 """, unsafe_allow_html=True)
 
@@ -557,43 +716,55 @@ Question: {question}
 Answer:"""
 
             with st.chat_message("assistant", avatar="🤖"):
+                chat_error = None
+                response_text = None
                 with st.spinner("Thinking…"):
-                    response_text = "I couldn't find this information in the uploaded videos."
                     try:
-                        resp = gemini_client.models.generate_content(
+                        resp = pipeline.generate_content_with_timeout(
+                            gemini_client,
                             model="gemini-3.5-flash",
-                            contents=prompt
+                            contents=prompt,
+                            timeout_seconds=CHAT_TIMEOUT_SECONDS,
                         )
+                        if not resp or not getattr(resp, "text", None):
+                            raise RuntimeError("Gemini returned an empty response.")
                         response_text = resp.text.strip()
-                    except Exception:
-                        st.error("Gemini request failed. Check the API configuration and try again.")
+                    except Exception as exc:
+                        pipeline._log_gemini_exception("chat", exc)
+                        chat_error = pipeline.format_friendly_gemini_error(exc)
 
-                st.markdown(response_text)
-
-                # Generate TTS
                 audio_filepath = None
-                audio_fname    = f"response_{uuid.uuid4().hex[:8]}.mp3"
-                audio_filepath = os.path.join(CACHE_AUDIO_DIR, audio_fname)
-                try:
-                    tts = gTTS(text=response_text, lang="en")
-                    tts.save(audio_filepath)
-                    col_audio, _ = st.columns([3, 1])
-                    with col_audio:
-                        st.audio(audio_filepath, format="audio/mp3")
-                except Exception as e:
-                    st.warning(f"Audio generation failed: {e}")
-                    audio_filepath = None
+                if chat_error:
+                    response_text = f"⚠️ {chat_error}"
+                    st.error(chat_error)
+                else:
+                    st.markdown(response_text)
+
+                    # Generate TTS
+                    audio_fname    = f"response_{uuid.uuid4().hex[:8]}.mp3"
+                    audio_filepath = os.path.join(CACHE_AUDIO_DIR, audio_fname)
+                    try:
+                        tts = gTTS(text=response_text, lang="en")
+                        tts.save(audio_filepath)
+                        col_audio, _ = st.columns([3, 1])
+                        with col_audio:
+                            st.audio(audio_filepath, format="audio/mp3")
+                    except Exception as e:
+                        st.warning(f"Audio generation failed: {pipeline._redact_sensitive_text(str(e))}")
+                        audio_filepath = None
 
                 if retrieved_sources:
                     with st.expander(f"📚 View {len(retrieved_sources)} retrieved source segments"):
                         for i, src in enumerate(retrieved_sources):
+                            safe_file = html.escape(str(src["file"]))
+                            safe_text = html.escape(str(src["text"]))
                             st.markdown(f"""
                             <div class="chunk-card">
                                 <div class="chunk-meta">
-                                    📄 <strong>{src['file']}</strong> &nbsp;·&nbsp; Chunk #{src.get('chunk_id', i+1)}
+                                    📄 <strong>{safe_file}</strong> &nbsp;·&nbsp; Chunk #{src.get('chunk_id', i+1)}
                                     <span class="score-badge">score {src['score']:.3f}</span>
                                 </div>
-                                {src['text']}
+                                {safe_text}
                             </div>
                             """, unsafe_allow_html=True)
 
@@ -617,9 +788,6 @@ with tab_manager:
     with col_left:
         st.markdown("### 📤 Upload & Index a New Video")
 
-        from config import is_local_whisper_available
-
-        local_whisper_available = is_local_whisper_available()
         engine_map = {
             "⚡ Gemini Flash (Instant Cloud AI • ~3s • 0% CPU)": "gemini",
         }
@@ -640,7 +808,7 @@ with tab_manager:
         selected_engine = engine_map.get(transcribe_model_label, "gemini")
 
         uploaded_file = st.file_uploader(
-            "Drop your video or audio file here  •  MP4, MOV, AVI, MKV, MP3, WAV, M4A, AAC",
+            f"Drop your video or audio file here  •  Max {MAX_UPLOAD_SIZE_MB} MB  •  MP4, MOV, AVI, MKV, MP3, WAV, M4A, AAC",
             type=["mp4", "mov", "avi", "mkv", "mp3", "wav", "m4a", "aac", "ogg"],
             label_visibility="visible",
         )
@@ -648,26 +816,34 @@ with tab_manager:
         if uploaded_file is not None:
             # Show file info
             file_mb = uploaded_file.size / (1024 * 1024)
+            safe_upload_name = pipeline.sanitize_filename(uploaded_file.name)
+            oversized = uploaded_file.size > MAX_UPLOAD_SIZE_BYTES
+            status_note = f"{file_mb:.1f} MB · exceeds {MAX_UPLOAD_SIZE_MB} MB limit" if oversized else f"{file_mb:.1f} MB · ready to process"
             st.markdown(f"""
             <div class="file-card" style="margin-top:12px;">
                 <div class="file-icon">🎬</div>
                 <div>
-                    <div class="file-name">{uploaded_file.name}</div>
-                    <div class="file-size">{file_mb:.1f} MB · ready to process</div>
+                    <div class="file-name">{html.escape(safe_upload_name)}</div>
+                    <div class="file-size">{status_note}</div>
                 </div>
             </div>
             """, unsafe_allow_html=True)
 
-            if st.button("🚀  Process & Index Video", use_container_width=True):
-                video_save_path = os.path.join("videos", uploaded_file.name)
+            if oversized:
+                st.error(
+                    f"This file is {file_mb:.1f} MB. Please upload a video or audio file "
+                    f"that is {MAX_UPLOAD_SIZE_MB} MB or smaller."
+                )
+            elif st.button("🚀  Process & Index Video", use_container_width=True):
+                video_save_path = os.path.join(session_dirs["videos"], safe_upload_name)
                 with open(video_save_path, "wb") as f:
                     f.write(uploaded_file.getbuffer())
 
-                base = os.path.splitext(uploaded_file.name)[0]
-                audio_out    = os.path.join("audios",     f"{base}.mp3")
-                trans_json   = os.path.join("transcripts", f"{base}.json")
-                text_out     = os.path.join("texts",       f"{base}.txt")
-                chunks_out   = os.path.join("chunks",      f"{base}_chunks.json")
+                base = os.path.splitext(safe_upload_name)[0]
+                audio_out    = os.path.join(session_dirs["audios"],      f"{base}.mp3")
+                trans_json   = os.path.join(session_dirs["transcripts"], f"{base}.json")
+                text_out     = os.path.join(session_dirs["texts"],       f"{base}.txt")
+                chunks_out   = os.path.join(session_dirs["chunks"],      f"{base}_chunks.json")
 
                 # ── Pipeline Steps UI ────────────────────────────────────────
                 steps = [
@@ -683,7 +859,7 @@ with tab_manager:
                 status_box       = st.empty()
 
                 def render_steps(active_i, done_set):
-                    html = ""
+                    html_steps = ""
                     for si, (icon, label, key) in enumerate(steps):
                         if key in done_set:
                             cls = "step-done";   symbol = "✓"
@@ -691,10 +867,9 @@ with tab_manager:
                             cls = "step-active"; symbol = "⟳"
                         else:
                             cls = "step-wait";   symbol = "○"
-                        html += f'<div class="step-row {cls}">{symbol} {icon} {label}</div>'
-                    step_placeholder.markdown(html, unsafe_allow_html=True)
+                        html_steps += f'<div class="step-row {cls}">{symbol} {icon} {label}</div>'
+                    step_placeholder.markdown(html_steps, unsafe_allow_html=True)
 
-                import pipeline
                 done = set()
                 try:
                     # Step 1: Audio
@@ -721,44 +896,45 @@ with tab_manager:
                     pipeline.chunk_text(text_out, chunks_out)
                     done.add("chunk"); progress_bar.progress(65)
 
-                    # Step 4 + 5: Embed & Index
+                    # Step 4 + 5: Embed & Index (session-private)
                     render_steps(3, done)
-                    status_box.info("⏳ Computing embeddings & rebuilding FAISS index…")
-                    pipeline.rebuild_embeddings_and_index(embed_model=embed_model)
+                    status_box.info("⏳ Computing embeddings & rebuilding your FAISS index…")
+                    pipeline.rebuild_embeddings_and_index(
+                        embed_model=embed_model,
+                        chunk_folder=session_dirs["chunks"],
+                        embeddings_folder=session_dirs["embeddings"],
+                        vector_db_folder=session_dirs["vector_db"],
+                    )
+                    pipeline.touch_session(session_dirs["root"])
                     done.add("embed"); done.add("index"); progress_bar.progress(100)
 
                     render_steps(5, done)
-                    status_box.success(f"✅ **'{uploaded_file.name}'** indexed successfully!")
+                    status_box.success(f"✅ **'{safe_upload_name}'** indexed successfully!")
 
-                    # Reload
-                    st.cache_resource.clear()
-                    time.sleep(1.5)
+                    time.sleep(1.0)
                     st.rerun()
 
                 except Exception as e:
-                    status_code = getattr(e, "status_code", None)
-                    status_text = f", status {status_code}" if status_code is not None else ""
-                    error_type = getattr(e, "exception_type", type(e).__name__)
-                    safe_message = getattr(e, "safe_message", None)
-                    if safe_message is None:
-                        safe_message = pipeline._redact_sensitive_text(str(e))
-                    status_box.error(
-                        f"❌ Pipeline error ({error_type}{status_text}): {safe_message}"
-                    )
+                    friendly = pipeline.format_friendly_gemini_error(e)
+                    status_box.error(f"❌ {friendly}")
 
     # ── RIGHT: Indexed Files ─────────────────────────────────────────────────
     with col_right:
         st.markdown("### 📚 Indexed Video Files")
 
-        TEXTS_DIR = "texts"
-        indexed = sorted([f for f in os.listdir(TEXTS_DIR) if f.endswith(".txt")]) if os.path.exists(TEXTS_DIR) else []
+        texts_dir = session_dirs["texts"]
+        indexed = sorted([f for f in os.listdir(texts_dir) if f.endswith(".txt")]) if os.path.exists(texts_dir) else []
+        video_files = os.listdir(session_dirs["videos"]) if os.path.exists(session_dirs["videos"]) else []
+        display_by_stem = {os.path.splitext(v)[0]: v for v in video_files}
 
         if indexed:
             for fname in indexed:
-                fpath = os.path.join(TEXTS_DIR, fname)
+                fpath = os.path.join(texts_dir, fname)
                 kb    = os.path.getsize(fpath) / 1024
+                stem = os.path.splitext(fname)[0]
+                display_name = display_by_stem.get(stem, stem)
                 # Count chunks for this file
-                chunk_file = os.path.join("chunks", fname.replace(".txt", "_chunks.json"))
+                chunk_file = os.path.join(session_dirs["chunks"], f"{stem}_chunks.json")
                 n_chunks = 0
                 if os.path.exists(chunk_file):
                     with open(chunk_file, "r", encoding="utf-8") as cf:
@@ -768,7 +944,7 @@ with tab_manager:
                 <div class="file-card">
                     <div class="file-icon">🎬</div>
                     <div>
-                        <div class="file-name">{fname.replace('.txt', '.mp4')}</div>
+                        <div class="file-name">{html.escape(display_name)}</div>
                         <div class="file-size">{kb:.1f} KB transcript · {n_chunks} chunks indexed</div>
                     </div>
                 </div>
@@ -776,7 +952,7 @@ with tab_manager:
         else:
             st.markdown("""
             <div style="text-align:center; padding:2rem; color:#475569; font-size:0.9rem;">
-                No videos indexed yet.<br>Upload a video on the left to get started.
+                No videos indexed in this session yet.<br>Upload a file on the left to get started.
             </div>
             """, unsafe_allow_html=True)
 
