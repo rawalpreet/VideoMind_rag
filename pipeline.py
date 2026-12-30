@@ -7,6 +7,7 @@ import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from config import is_local_whisper_available
 
 # Configuration
 VIDEO_FOLDER = "videos"
@@ -151,14 +152,18 @@ def transcribe_audio(
     text_txt_path,
     model_name="gemini",
     status_callback=None,
-    allow_local_fallback=True,
+    allow_local_fallback=False,
 ):
     """Transcribe audio using Gemini Flash (default, instant) or local OpenAI Whisper."""
-    if "gemini" in str(model_name).lower():
+    local_whisper_available = is_local_whisper_available()
+    use_local_whisper = (
+        local_whisper_available and "gemini" not in str(model_name).lower()
+    )
+    if not use_local_whisper:
         try:
             return transcribe_audio_gemini(audio_path, transcript_json_path, text_txt_path, status_callback)
         except Exception:
-            if not allow_local_fallback:
+            if not (allow_local_fallback and local_whisper_available):
                 raise RuntimeError(
                     "Gemini transcription failed. Check the configured key, network access, and model availability."
                 ) from None
@@ -304,7 +309,7 @@ def rebuild_embeddings_and_index(status_callback=None, embed_model=None):
     if status_callback:
         status_callback("FAISS index rebuilt and saved successfully.")
 
-def ingest_video(video_path, whisper_model="base", status_callback=None):
+def ingest_video(video_path, whisper_model="gemini", status_callback=None):
     """Run full ingestion pipeline for a new video."""
     video_filename = os.path.basename(video_path)
     base_name = os.path.splitext(video_filename)[0]
@@ -323,7 +328,14 @@ def ingest_video(video_path, whisper_model="base", status_callback=None):
         
     # Execute stages
     extract_audio(dest_video_path, audio_path, status_callback)
-    transcribe_audio(audio_path, transcript_json_path, text_txt_path, model_name=whisper_model, status_callback=status_callback)
+    transcribe_audio(
+        audio_path,
+        transcript_json_path,
+        text_txt_path,
+        model_name=whisper_model,
+        status_callback=status_callback,
+        allow_local_fallback=is_local_whisper_available(),
+    )
     chunk_text(text_txt_path, chunk_json_path, status_callback)
     rebuild_embeddings_and_index(status_callback)
     

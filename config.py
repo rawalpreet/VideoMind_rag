@@ -1,3 +1,4 @@
+from importlib.util import find_spec
 import os
 import streamlit as st
 from dotenv import load_dotenv
@@ -27,13 +28,21 @@ def is_local_whisper_enabled():
     if enabled is None:
         enabled = _streamlit_secret("ENABLE_LOCAL_WHISPER")
     if enabled is None:
-        return True
+        return False
     if isinstance(enabled, bool):
         return enabled
 
     value = str(enabled).strip().lower()
-    if value in {"1", "true", "yes", "on"}:
+    if value == "true":
         return True
-    if value in {"0", "false", "no", "off"}:
+    if value == "false":
         return False
     raise RuntimeError("ENABLE_LOCAL_WHISPER must be true or false.")
+
+
+def is_local_whisper_available():
+    if not is_local_whisper_enabled():
+        return False
+
+    spec = find_spec("whisper")
+    return spec is not None and spec.origin is not None and spec.loader is not None

@@ -1,6 +1,6 @@
 import os
-import json
-import whisper
+import pipeline
+from config import is_local_whisper_available
 
 # =====================================
 # CONFIGURATION
@@ -9,15 +9,12 @@ import whisper
 AUDIO_FOLDER = "audios"
 OUTPUT_FOLDER = "transcripts"
 
-MODEL_NAME = "medium"
+LOCAL_WHISPER_AVAILABLE = is_local_whisper_available()
+MODEL_NAME = "medium" if LOCAL_WHISPER_AVAILABLE else "gemini"
 
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
-
-print("=" * 60)
-print("Loading Whisper model...")
-model = whisper.load_model(MODEL_NAME)
-print("Whisper model loaded!")
-print("=" * 60)
+TEXT_FOLDER = "texts"
+os.makedirs(TEXT_FOLDER, exist_ok=True)
 
 audio_files = [
     f for f in os.listdir(AUDIO_FOLDER)
@@ -30,28 +27,18 @@ for audio in audio_files:
 
     print(f"\nTranscribing: {audio}")
 
-    result = model.transcribe(audio_path)
-
-    transcript = {
-        "video_name": audio.replace(".mp3", ".mp4"),
-        "segments": []
-    }
-
-    for seg in result["segments"]:
-
-        transcript["segments"].append({
-            "start": seg["start"],
-            "end": seg["end"],
-            "text": seg["text"].strip()
-        })
-
     output_path = os.path.join(
         OUTPUT_FOLDER,
         audio.replace(".mp3", ".json")
     )
-
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(transcript, f, indent=4, ensure_ascii=False)
+    text_path = os.path.join(TEXT_FOLDER, audio.replace(".mp3", ".txt"))
+    pipeline.transcribe_audio(
+        audio_path,
+        output_path,
+        text_path,
+        model_name=MODEL_NAME,
+        allow_local_fallback=LOCAL_WHISPER_AVAILABLE,
+    )
 
     print(f"Saved -> {output_path}")
 

@@ -55,7 +55,7 @@ python -m pip install -r requirements-local.txt
 streamlit run app.py
 ```
 
-`ENABLE_LOCAL_WHISPER` defaults to `true` for local use. Set it to `false` to hide local Whisper options and prevent Gemini failures from falling back to a local model. On Windows, `imageio-ffmpeg` supplies FFmpeg if it is not installed separately.
+`ENABLE_LOCAL_WHISPER` defaults to `false`. Gemini is used unless this setting is explicitly `true` and Whisper is installed; only then are local Whisper options and fallback enabled. To enable local Whisper, install `requirements-local.txt` and set `ENABLE_LOCAL_WHISPER=true`. On Windows, `imageio-ffmpeg` supplies FFmpeg if it is not installed separately.
 
 ---
 

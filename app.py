@@ -617,13 +617,13 @@ with tab_manager:
     with col_left:
         st.markdown("### 📤 Upload & Index a New Video")
 
-        from config import is_local_whisper_enabled
+        from config import is_local_whisper_available
 
-        local_whisper_enabled = is_local_whisper_enabled()
+        local_whisper_available = is_local_whisper_available()
         engine_map = {
             "⚡ Gemini Flash (Instant Cloud AI • ~3s • 0% CPU)": "gemini",
         }
-        if local_whisper_enabled:
+        if local_whisper_available:
             engine_map.update({
                 "Whisper tiny (Fast local)": "tiny",
                 "Whisper base (Balanced local)": "base",
@@ -711,7 +711,7 @@ with tab_manager:
                         trans_json,
                         text_out,
                         selected_engine,
-                        allow_local_fallback=local_whisper_enabled,
+                        allow_local_fallback=local_whisper_available,
                     )
                     done.add("transcribe"); progress_bar.progress(50)
 
